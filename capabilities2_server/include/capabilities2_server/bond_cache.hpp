@@ -167,12 +167,18 @@ public:
   void start(const std::string& bond_id, rclcpp::Node::SharedPtr node, std::function<void(void)> on_broken,
              std::function<void(void)> on_formed)
   {
+    const auto topic = node->get_parameter_or<std::string>("bond.topic", bonds_topic_);
+    const auto connect_timeout = node->get_parameter_or<double>("bond.connect_timeout_sec", 10.0);
+    const auto heartbeat_timeout = node->get_parameter_or<double>("bond.heartbeat_timeout_sec", 10.0);
+    const auto heartbeat_period = node->get_parameter_or<double>("bond.heartbeat_period_sec", 0.1);
+
     // create a new bond with event callbacks
-    live_bonds_[bond_id] = std::make_unique<bond::Bond>(bonds_topic_, bond_id, node, on_broken, on_formed);
+    live_bonds_[bond_id] = std::make_unique<bond::Bond>(topic, bond_id, node, on_broken, on_formed);
 
     // start the bond
-    live_bonds_[bond_id]->setHeartbeatPeriod(0.10);
-    live_bonds_[bond_id]->setHeartbeatTimeout(10.0);
+    live_bonds_[bond_id]->setConnectTimeout(connect_timeout);
+    live_bonds_[bond_id]->setHeartbeatPeriod(heartbeat_period);
+    live_bonds_[bond_id]->setHeartbeatTimeout(heartbeat_timeout);
     live_bonds_[bond_id]->start();
   }
 

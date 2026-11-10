@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <mutex>
 #include <thread>
@@ -139,6 +140,36 @@ bool wait_for_count(ShutdownActionServer& server, size_t count)
 int main(int argc, char** argv)
 {
   rclcpp::init(argc, argv);
+
+  {
+    auto node = std::make_shared<rclcpp::Node>("bond_settings_server_test");
+    node->declare_parameter("bond.topic", "/bond_settings_server_test");
+    node->declare_parameter("bond.connect_timeout_sec", 0.75);
+    node->declare_parameter("bond.heartbeat_timeout_sec", 1.6);
+    node->declare_parameter("bond.heartbeat_period_sec", 0.05);
+    bool received = false;
+    bool broken = false;
+    auto subscription = node->create_subscription<bond::msg::Status>(
+        "/bond_settings_server_test", 10, [&](bond::msg::Status::ConstSharedPtr status) {
+          if (status->active)
+          {
+            assert(std::abs(status->heartbeat_timeout - 1.6) < 0.001);
+            assert(std::abs(status->heartbeat_period - 0.05) < 0.001);
+            received = true;
+          }
+        });
+    capabilities2_server::BondCache cache;
+    cache.start("bond-settings-test", node, [&]() { broken = true; }, []() {});
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while ((!received || !broken) && std::chrono::steady_clock::now() < deadline)
+    {
+      rclcpp::spin_some(node);
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(received);
+    assert(broken);
+    cache.stop();
+  }
 
   const std::filesystem::path db_path = std::filesystem::temp_directory_path() / "capabilities2_runnable_specs.sqlite3";
   std::filesystem::remove(db_path);

@@ -105,6 +105,11 @@ public:
     const int event_history_size = get_parameter("event_history_size").as_int();
     const size_t bounded_event_history_size = event_history_size > 0 ? static_cast<size_t>(event_history_size) : 100U;
 
+    declare_parameter("bond.topic", "/capabilities/bond");
+    declare_parameter("bond.connect_timeout_sec", 10.0);
+    declare_parameter("bond.heartbeat_timeout_sec", 10.0);
+    declare_parameter("bond.heartbeat_period_sec", 0.1);
+
     // get full path of db file
     std::filesystem::path db_path = std::filesystem::absolute(expand_tilde(db_file));
     db_file = db_path.string();
@@ -138,8 +143,7 @@ public:
     // pubs
     event_pub_ = create_publisher<capabilities2_msgs::msg::CapabilityEventStamped>("~/events", 10);
     // event publisher uses event subsystem
-    published_event_ = std::make_shared<capabilities2_events::PublishedEvent>(
-      event_pub_, bounded_event_history_size);
+    published_event_ = std::make_shared<capabilities2_events::PublishedEvent>(event_pub_, bounded_event_history_size);
     event_ = published_event_;
 
     RCLCPP_INFO(get_logger(), "Capability event history size configured to %zu", bounded_event_history_size);
@@ -209,8 +213,8 @@ public:
         std::bind(&CapabilitiesServer::get_capability_specs_cb, this, std::placeholders::_1, std::placeholders::_2));
 
     get_event_snapshot_srv_ = create_service<capabilities2_msgs::srv::GetEventSnapshot>(
-      "~/get_event_snapshot",
-      std::bind(&CapabilitiesServer::get_event_snapshot_cb, this, std::placeholders::_1, std::placeholders::_2));
+        "~/get_event_snapshot",
+        std::bind(&CapabilitiesServer::get_event_snapshot_cb, this, std::placeholders::_1, std::placeholders::_2));
 
     get_remappings_srv_ = create_service<capabilities2_msgs::srv::GetRemappings>(
         "~/get_remappings",
@@ -225,16 +229,14 @@ public:
         std::bind(&CapabilitiesServer::get_runnable_specs_cb, this, std::placeholders::_1, std::placeholders::_2));
 
     ready_srv_ = create_service<std_srvs::srv::Trigger>(
-      "~/ready",
-      std::bind(&CapabilitiesServer::ready_cb, this, std::placeholders::_1, std::placeholders::_2));
+        "~/ready", std::bind(&CapabilitiesServer::ready_cb, this, std::placeholders::_1, std::placeholders::_2));
 
     const auto interface_count = get_interfaces().size();
     const auto runnable_count = get_runnable_specs().size();
 
     ready_ = true;
 
-    RCLCPP_INFO(get_logger(), "loaded %zu interfaces and %zu runnable capabilities",
-          interface_count, runnable_count);
+    RCLCPP_INFO(get_logger(), "loaded %zu interfaces and %zu runnable capabilities", interface_count, runnable_count);
 
     // log ready
     RCLCPP_INFO(get_logger(), "capabilities server started");
@@ -321,7 +323,8 @@ public:
     {
       res->successful = trigger_capability(req->bond_id, req->capability.capability, req->capability.instance_id,
                                            capabilities2_events::EventParameters(req->capability));
-      if (!res->successful) res->error_message = "trigger failed; see server log";
+      if (!res->successful)
+        res->error_message = "trigger failed; see server log";
     }
     catch (const std::exception& e)
     {
@@ -384,7 +387,8 @@ public:
     try
     {
       res->successful = use_capability(shared_from_this(), req->capability, req->preferred_provider, req->bond_id);
-      if (!res->successful) res->error_message = "capability start or reuse failed; see server log";
+      if (!res->successful)
+        res->error_message = "capability start or reuse failed; see server log";
     }
     catch (const std::exception& e)
     {
@@ -426,7 +430,8 @@ public:
     try
     {
       res->successful = connect_capability(req->bond_id, req->connection);
-      if (!res->successful) res->error_message = "connection failed; see server log";
+      if (!res->successful)
+        res->error_message = "connection failed; see server log";
     }
     catch (const std::exception& e)
     {
@@ -565,12 +570,12 @@ private:
 
       if (result.status == CapabilitiesAPI::AddCapabilityResult::Status::Added)
       {
-        const char* label = capability_spec.type == capabilities2_msgs::msg::CapabilitySpec::CAPABILITY_INTERFACE ?
-                                "interface" :
-                            capability_spec.type ==
-                                    capabilities2_msgs::msg::CapabilitySpec::SEMANTIC_CAPABILITY_INTERFACE ?
-                                "semantic interface" :
-                                "provider";
+        const char* label =
+            capability_spec.type == capabilities2_msgs::msg::CapabilitySpec::CAPABILITY_INTERFACE ? "interface" :
+            capability_spec.type == capabilities2_msgs::msg::CapabilitySpec::SEMANTIC_CAPABILITY_INTERFACE ? "semantic "
+                                                                                                             "interfac"
+                                                                                                             "e" :
+                                                                                                             "provider";
         RCLCPP_INFO(get_logger(), "%s added to db: %s", label, result.capability_name.c_str());
         return;
       }
@@ -607,15 +612,19 @@ private:
           if (result.status == CapabilitiesAPI::AddCapabilityResult::Status::Added)
           {
             progress_made = true;
-            const char* label = pending_spec.spec.type ==
-                                        capabilities2_msgs::msg::CapabilitySpec::CAPABILITY_INTERFACE ?
-                                    "interface" :
-                                pending_spec.spec.type ==
-                                        capabilities2_msgs::msg::CapabilitySpec::SEMANTIC_CAPABILITY_INTERFACE ?
-                                    "semantic interface" :
-                                    "provider";
-                              RCLCPP_INFO(get_logger(), "%s added to db from deferred queue: %s", label,
-                              result.capability_name.c_str());
+            const char* label =
+                pending_spec.spec.type == capabilities2_msgs::msg::CapabilitySpec::CAPABILITY_INTERFACE ? "interface" :
+                pending_spec.spec.type == capabilities2_msgs::msg::CapabilitySpec::SEMANTIC_CAPABILITY_INTERFACE ? "sem"
+                                                                                                                   "ant"
+                                                                                                                   "ic "
+                                                                                                                   "int"
+                                                                                                                   "erf"
+                                                                                                                   "ac"
+                                                                                                                   "e" :
+                                                                                                                   "pro"
+                                                                                                                   "vid"
+                                                                                                                   "er";
+            RCLCPP_INFO(get_logger(), "%s added to db from deferred queue: %s", label, result.capability_name.c_str());
             continue;
           }
 
