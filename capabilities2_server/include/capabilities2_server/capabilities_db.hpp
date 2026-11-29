@@ -348,47 +348,14 @@ public:
   virtual std::vector<models::runnable_model_t> get_runnable_specs() override
   {
     std::vector<models::runnable_model_t> runnable_specs;
-
-    // get all providers
-    std::vector<models::provider_model_t> providers = get_providers();
+    const auto providers = get_providers();
 
     for (const auto& provider : providers)
     {
-      models::semantic_interface_model_t provider_semantic = get_semantic_interface(provider.implements);
-      if (!provider_semantic.header.name.empty())
-      {
-        models::runnable_model_t runnable = build_runnable_spec(provider, provider.implements);
-        if (runnable.is_valid())
-        {
-          runnable_specs.push_back(runnable);
-        }
-        continue;
-      }
-
-      std::vector<models::semantic_interface_model_t> semantic_interfaces =
-          get_semantic_interfaces_by_interface(provider.implements);
-
-      if (semantic_interfaces.empty())
+      if (get_semantic_interface(provider.implements).header.name.empty() &&
+          get_semantic_interfaces_by_interface(provider.implements).empty())
       {
         models::runnable_model_t runnable = build_runnable_spec(provider);
-        if (runnable.is_valid())
-        {
-          runnable_specs.push_back(runnable);
-        }
-        continue;
-      }
-
-      for (const auto& semantic_interface : semantic_interfaces)
-      {
-        const auto direct_provider = std::find_if(providers.begin(), providers.end(), [&](const auto& candidate) {
-          return candidate.implements == semantic_interface.header.name &&
-                 build_runnable_spec(candidate, semantic_interface.header.name).is_valid();
-        });
-        if (direct_provider != providers.end())
-        {
-          continue;
-        }
-        models::runnable_model_t runnable = build_runnable_spec(provider, semantic_interface.header.name);
         if (runnable.is_valid())
         {
           runnable_specs.push_back(runnable);
@@ -396,6 +363,29 @@ public:
       }
     }
 
+    for (const auto& semantic : get_semantic_interfaces())
+    {
+      const auto& requested = semantic.header.name;
+      for (std::string ancestor = requested; !ancestor.empty(); ancestor = get_semantic_interface(ancestor).redefines)
+      {
+        const auto previous_size = runnable_specs.size();
+        for (const auto& provider : providers)
+        {
+          if (provider.implements == ancestor)
+          {
+            auto runnable = build_runnable_spec(provider, requested);
+            if (runnable.is_valid())
+            {
+              runnable_specs.push_back(std::move(runnable));
+            }
+          }
+        }
+        if (runnable_specs.size() != previous_size)
+        {
+          break;
+        }
+      }
+    }
     return runnable_specs;
   }
 
@@ -435,8 +425,12 @@ public:
   // apply semantics to interface
   virtual models::interface_model_t apply_semantic_remappings(models::semantic_interface_model_t semantic) override
   {
-    // get the parent interface model
-    models::interface_model_t interface = get_interface(semantic.redefines);
+    auto parent = get_semantic_interface(semantic.redefines);
+    auto interface = parent.header.name.empty() ? get_interface(semantic.redefines) : apply_semantic_remappings(parent);
+    if (interface.header.name.empty())
+    {
+      return interface;
+    }
 
     interface.header = semantic.header;
     apply_remappings(interface.interface, semantic);
@@ -499,28 +493,30 @@ public:
     run_config.runtime__output_parameters = provider.runtime__output_parameters;
     run_config.valid = provider.defined();
 
-    // If the caller requested a semantic interface that redefines the provider's base interface,
-    // apply the semantic remappings before layering provider remappings.
-    if (!interface_name.empty())
+    const auto& requested = interface_name.empty() ? provider.implements : interface_name;
+    auto effective = requested;
+    if (!is_specialization_of(requested, provider.implements))
     {
-      models::semantic_interface_model_t requested_semantic = get_semantic_interface(interface_name);
-      if (!requested_semantic.header.name.empty() && requested_semantic.redefines == provider.implements)
+      if (!is_specialization_of(provider.implements, requested))
       {
-        run_config.interface = apply_semantic_remappings(requested_semantic);
-        run_config.global_namespace = requested_semantic.global_namespace;
-        apply_remappings(run_config.interface.interface, provider);
-        return run_config;
+        return models::run_config_model_t();
+      }
+      effective = provider.implements;
+    }
+
+    const auto effective_semantic = get_semantic_interface(effective);
+    for (auto semantic = effective_semantic; !semantic.header.name.empty();
+         semantic = get_semantic_interface(semantic.redefines))
+    {
+      if (!semantic.global_namespace.empty())
+      {
+        run_config.global_namespace = semantic.global_namespace;
+        break;
       }
     }
-
-    // remap resources
-    const auto provider_semantic = get_semantic_interface(provider.implements);
-    if (!provider_semantic.header.name.empty())
-    {
-      run_config.global_namespace = provider_semantic.global_namespace;
-    }
-    run_config.interface = apply_provider_remappings(provider);
-
+    run_config.interface = effective_semantic.header.name.empty() ? get_interface(effective) :
+                                                                   apply_semantic_remappings(effective_semantic);
+    apply_remappings(run_config.interface.interface, provider);
     return run_config;
   }
 
@@ -578,10 +574,34 @@ protected:
     // execute create queries
     exec(create_interface_table);
     exec(create_semantic_interface_table);
+    for (const std::string operation : { "INSERT", "UPDATE" })
+    {
+      exec("CREATE TRIGGER IF NOT EXISTS semantic_parent_" + operation + " BEFORE " + operation +
+           " ON semantic_interfaces BEGIN "
+           "SELECT RAISE(ABORT, 'Semantic inheritance cycle') WHERE NEW.name IN ("
+           "WITH RECURSIVE ancestors(name) AS (SELECT NEW.redefines UNION "
+           "SELECT s.redefines FROM semantic_interfaces s JOIN ancestors a ON s.name = a.name) "
+           "SELECT name FROM ancestors); "
+           "SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed') "
+           "WHERE NOT EXISTS (SELECT 1 FROM interfaces WHERE name = NEW.redefines) "
+           "AND NOT EXISTS (SELECT 1 FROM semantic_interfaces WHERE name = NEW.redefines); END");
+    }
     exec(create_provider_table);
   }
 
 private:
+  bool is_specialization_of(const std::string& child, const std::string& ancestor)
+  {
+    for (std::string current = child; !current.empty(); current = get_semantic_interface(current).redefines)
+    {
+      if (current == ancestor)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
   models::runnable_model_t build_runnable_spec(const models::provider_model_t& provider,
                                                const std::string& interface_name = "")
   {

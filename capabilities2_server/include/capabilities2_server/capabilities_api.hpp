@@ -120,6 +120,13 @@ public:
       return false;
     }
 
+    const auto run_config = cap_db_->get_run_config(provider, capability);
+    if (!run_config.is_valid())
+    {
+      RCLCPP_ERROR(logging_->get_logger(), "provider %s cannot run capability %s", provider.c_str(), capability.c_str());
+      return false;
+    }
+
     // return value
     bool value = true;
 
@@ -147,9 +154,6 @@ public:
           return false;
         }
       }
-
-      // get the provider specification for the capability
-      models::run_config_model_t run_config = cap_db_->get_run_config(provider, capability);
 
       // create a new runner, this call implicitly starts the runner
       // create a runner id which is the cap name to uniquely identify the runner
@@ -609,11 +613,10 @@ public:
       }
     }
 
-    // Semantic interfaces should inherit providers from the base interface they redefine.
     if (include_semantic)
     {
-      models::semantic_interface_model_t semantic = cap_db_->get_semantic_interface(interface);
-      if (!semantic.header.name.empty())
+      for (auto semantic = cap_db_->get_semantic_interface(interface); !semantic.header.name.empty();
+           semantic = cap_db_->get_semantic_interface(semantic.redefines))
       {
         for (const auto& provider : cap_db_->get_providers_by_interface(semantic.redefines))
         {

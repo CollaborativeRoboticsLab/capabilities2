@@ -2,7 +2,24 @@
 
 ## Description
 
-A semantic interface is a special type of capability interface that is used to define the semantics of an interface
+A semantic interface specializes an ordinary interface or another semantic
+interface. Set `redefines` to the fully qualified name of its immediate parent.
+The chain must terminate at an ordinary interface. The loader retries specs
+whose parents have not loaded yet; unresolved chains are not registered.
+Use a fresh Capabilities2 database when adopting this schema. Older database
+files are not migrated automatically.
+
+Remappings are applied from the ordinary interface through each semantic layer
+in order, then through the selected provider. A child remapping therefore acts
+on the name exposed by its parent. The closest non-empty `global_namespace`
+wins; namespaces are not concatenated.
+
+Runnable discovery prefers providers that directly implement the requested
+semantic interface, falling back to the closest ancestor with valid providers.
+An explicit provider can be selected on the same ancestor-descendant chain,
+including an explicit specialized provider for a generic launch dependency.
+Providers on sibling chains are incompatible. Inheritance does not change a
+provider's `depends_on` bindings or who owns the launch it starts.
 
 ## Semantic Interface
 

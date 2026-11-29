@@ -234,6 +234,11 @@ name: RobotPoseRunner
 spec_version: 1.2
 spec_type: interface
 description: Base robot pose interface.
+interface:
+  topics:
+    "/pose":
+      type: "geometry_msgs::msg::Pose"
+      description: "Robot pose"
 )";
 
   const std::string turtlebot_robotpose_semantic_yaml = R"(
@@ -245,6 +250,9 @@ spec_version: 1.2
 description: TurtleBot robot pose wrapper.
 redefines: test_capabilities/RobotPoseRunner
 global_namespace: turtlebot4
+remappings:
+  topics:
+    "/pose": "/parent/pose"
 )";
 
   const std::string semantic_without_namespace_yaml = R"(
@@ -357,14 +365,23 @@ definition:
                                                                                           "capabilities"));
   db.insert_semantic_interface(load_semantic_interface(other_robotpose_semantic_yaml, "test_semantic_capabilities"));
   db.insert_semantic_interface(load_semantic_interface(semantic_without_namespace_yaml, "test_semantic_capabilities"));
-  db.insert_provider(load_provider(robotpose_provider_yaml, "test_capabilities"));
+
+  auto nested_semantic = load_semantic_interface(semantic_without_namespace_yaml, "test_semantic_capabilities");
+  nested_semantic.header.name = "test_semantic_capabilities/NestedRobotposeRunner";
+  nested_semantic.redefines = "test_semantic_capabilities/TurtlebotRobotposeRunner";
+  nested_semantic.remappings.topics.push_back({ "/parent/pose", "/child/pose" });
+  db.insert_semantic_interface(nested_semantic);
+  assert(db.get_semantic_interface(nested_semantic.header.name).redefines == nested_semantic.redefines);
+  auto root_robotpose_provider = load_provider(robotpose_provider_yaml, "test_capabilities");
+  root_robotpose_provider.remappings.topics.push_back({ "/child/pose", "/provider/pose" });
+  db.insert_provider(root_robotpose_provider);
   db.insert_provider(load_provider(turtlebot_robotpose_provider_yaml, "turtlebot_capabilities"));
   db.insert_provider(load_provider(second_robotpose_provider_yaml, "turtlebot_capabilities"));
   db.insert_interface(load_interface(plain_interface_yaml, "plain_capabilities"));
   db.insert_provider(load_provider(plain_provider_yaml, "plain_capabilities"));
 
   const auto runnable_specs = db.get_runnable_specs();
-  assert(runnable_specs.size() == 6);
+  assert(runnable_specs.size() == 8);
 
   const auto find_runnable = [&runnable_specs](const std::string& interface_name, const std::string& provider_name) {
     return std::find_if(runnable_specs.begin(), runnable_specs.end(),
@@ -372,6 +389,51 @@ definition:
                           return runnable.interface.name == interface_name && runnable.provider.name == provider_name;
                         });
   };
+
+  const std::string parent_provider = "turtlebot_capabilities/TurtlebotRobotposeRunner";
+  const std::string root_provider = "test_capabilities/RobotPoseRunner";
+  assert(find_runnable(nested_semantic.header.name, parent_provider) != runnable_specs.end());
+  assert(find_runnable(nested_semantic.header.name, root_provider) == runnable_specs.end());
+  const auto nested_config = db.get_run_config(parent_provider, nested_semantic.header.name);
+  assert(nested_config.is_valid());
+  assert(nested_config.interface.header.name == nested_semantic.header.name);
+  assert(nested_config.global_namespace == "turtlebot4");
+  assert(nested_config.interface.interface.topics.count("/child/pose") == 1);
+  const auto explicit_root = db.get_run_config(root_provider, nested_semantic.header.name);
+  assert(explicit_root.is_valid());
+  assert(explicit_root.interface.interface.topics.count("/provider/pose") == 1);
+  assert(db.get_run_config(root_provider, root_provider).is_valid());
+  const auto explicit_specialization = db.get_run_config(parent_provider, root_provider);
+  assert(explicit_specialization.is_valid());
+  assert(explicit_specialization.interface.header.name == nested_semantic.redefines);
+  assert(!db.get_run_config(parent_provider, "test_semantic_capabilities/OtherRobotposeRunner").is_valid());
+
+  {
+    capabilities2_server::CapabilitiesDB fresh_db(":memory:");
+    fresh_db.insert_interface(db.get_interface(root_provider));
+    auto later_child = nested_semantic;
+    later_child.redefines = "test_semantic_capabilities/LaterParent";
+    auto later_parent = db.get_semantic_interface(nested_semantic.redefines);
+    later_parent.header.name = later_child.redefines;
+    const auto rejects = [&fresh_db](const auto& model, const std::string& reason) {
+      try
+      {
+        fresh_db.insert_semantic_interface(model);
+        return false;
+      }
+      catch (const std::runtime_error& error)
+      {
+        return std::string(error.what()).find(reason) != std::string::npos;
+      }
+    };
+    assert(rejects(later_child, "FOREIGN KEY constraint failed"));
+    auto cyclic = later_parent;
+    cyclic.redefines = cyclic.header.name;
+    assert(rejects(cyclic, "Semantic inheritance cycle"));
+    fresh_db.insert_semantic_interface(later_parent);
+    fresh_db.insert_semantic_interface(later_child);
+    assert(fresh_db.get_semantic_interface(later_child.header.name).redefines == later_parent.header.name);
+  }
 
   const auto turtlebot_waypoint = find_runnable("test_semantic_capabilities/TurtlebotWaypointRunner", "test_"
                                                                                                       "capabilities/"
