@@ -117,7 +117,8 @@ public:
   {
     action_server = rclcpp_action::create_server<LaunchAction>(
         node, "/test_launch_readiness",
-        [](const rclcpp_action::GoalUUID&, std::shared_ptr<const LaunchAction::Goal>) {
+        [this](const rclcpp_action::GoalUUID&, std::shared_ptr<const LaunchAction::Goal>) {
+          ++goal_count;
           return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
         },
         [this](const std::shared_ptr<ServerGoalHandle> goal) {
@@ -142,6 +143,8 @@ public:
     executor.add_node(node);
     thread = std::thread([this]() { executor.spin(); });
   }
+
+  std::atomic<int> goal_count{ 0 };
 
   ~FakeLaunchEnvironment()
   {
@@ -288,6 +291,30 @@ TEST_F(LaunchRunnerTest, WaitsForEveryConfiguredLifecycleNodeBeforeStarting)
   EXPECT_EQ(events->observed_events.front().event_code, capabilities2_msgs::msg::CapabilityEventCode::STARTED);
   runner.stop("bond");
   EXPECT_EQ(environment.cancel_count.load(), 1);
+}
+
+TEST_F(LaunchRunnerTest, ExternalLaunchChecksReadinessWithoutUsingTheProxy)
+{
+  FakeLaunchEnvironment environment;
+  auto node = std::make_shared<rclcpp::Node>("external_readiness_test");
+  node->declare_parameter("launch_action_name", "/test_launch_readiness");
+  capabilities2_runner::ExternalLaunchRunner runner;
+  auto config = readiness_config();
+  config.runner = "capabilities2_runner::ExternalLaunchRunner";
+  config.launch_readiness.lifecycle_timeout_sec = 0.5;
+
+  EXPECT_THROW(runner.start(node, config, "bond"), capabilities2_runner::runner_exception);
+  environment.nav_state = lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
+  environment.planner_state = lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
+  ASSERT_NO_THROW(runner.start(node, config, "bond"));
+  EXPECT_NO_THROW(runner.stop("bond"));
+  EXPECT_GT(environment.request_count.load(), 0);
+  EXPECT_EQ(environment.cancel_count.load(), 0);
+  EXPECT_EQ(environment.goal_count.load(), 0);
+  EXPECT_EQ(environment.nav_state.load(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+  config.launch_readiness.lifecycle_nodes.clear();
+  EXPECT_THROW(runner.start(node, config, "bond"), capabilities2_runner::runner_exception);
+  EXPECT_EQ(environment.goal_count.load(), 0);
 }
 
 TEST_F(LaunchRunnerTest, TimesOutAndCancelsLaunchWhenNodeRemainsInactive)
@@ -559,7 +586,7 @@ TEST_F(LaunchRunnerTest, RejectsEndpointsWithWrongTypes)
     else
       config.launch_readiness.topic = { "status", "std_msgs/msg/Bool", 0.4 };
     EXPECT_THROW(runner.start(node, config, "bond"), capabilities2_runner::runner_exception) << kind;
-    EXPECT_EQ(environment.cancel_count.load(), 1) << kind;
+    EXPECT_EQ(environment.cancel_count.load(), environment.goal_count.load()) << kind;
   }
 }
 

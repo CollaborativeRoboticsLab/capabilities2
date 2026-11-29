@@ -539,11 +539,7 @@ public:
   void get_runnable_specs_cb(const std::shared_ptr<capabilities2_msgs::srv::GetRunnableSpecs::Request> req,
                              std::shared_ptr<capabilities2_msgs::srv::GetRunnableSpecs::Response> res)
   {
-    // req is empty
-
-    // set response
-    // get runnable specs
-    auto specs = get_runnable_specs();
+    auto specs = get_runnable_specs(req->include_generic);
 
     for (const auto& [name, spec] : specs)
     {

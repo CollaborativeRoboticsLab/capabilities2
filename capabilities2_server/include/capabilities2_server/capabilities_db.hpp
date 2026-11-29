@@ -345,7 +345,7 @@ public:
     return build_runnable_spec(provider);
   }
 
-  virtual std::vector<models::runnable_model_t> get_runnable_specs() override
+  virtual std::vector<models::runnable_model_t> get_runnable_specs(bool include_generic = false) override
   {
     std::vector<models::runnable_model_t> runnable_specs;
     const auto providers = get_providers();
@@ -353,7 +353,7 @@ public:
     for (const auto& provider : providers)
     {
       if (get_semantic_interface(provider.implements).header.name.empty() &&
-          get_semantic_interfaces_by_interface(provider.implements).empty())
+          (include_generic || get_semantic_interfaces_by_interface(provider.implements).empty()))
       {
         models::runnable_model_t runnable = build_runnable_spec(provider);
         if (runnable.is_valid())

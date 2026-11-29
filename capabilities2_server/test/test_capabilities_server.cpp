@@ -382,6 +382,13 @@ definition:
 
   const auto runnable_specs = db.get_runnable_specs();
   assert(runnable_specs.size() == 8);
+  const auto explicit_specs = db.get_runnable_specs(true);
+  const auto is_generic_waypoint = [](const auto& spec) {
+    return spec.interface.name == "test_capabilities/WaypointRunner" &&
+           spec.provider.name == "test_capabilities/WaypointRunner";
+  };
+  assert(std::none_of(runnable_specs.begin(), runnable_specs.end(), is_generic_waypoint));
+  assert(std::count_if(explicit_specs.begin(), explicit_specs.end(), is_generic_waypoint) == 1);
 
   const auto find_runnable = [&runnable_specs](const std::string& interface_name, const std::string& provider_name) {
     return std::find_if(runnable_specs.begin(), runnable_specs.end(),
@@ -771,9 +778,25 @@ definition:
   db.insert_interface(load_interface(failing_nav_interface, "test_capabilities"));
   db.insert_provider(load_provider(failing_nav_provider, "test_capabilities"));
 
+  auto external_provider = load_provider(ordered_nav_provider, "test_capabilities");
+  external_provider.header.name = "test_capabilities/ExternalNav";
+  external_provider.runner = "capabilities2_runner::ExternalLaunchRunner";
+  external_provider.depends_on.clear();
+  external_provider.action_readiness = { "/shutdown_order_launch", "capabilities2_msgs/action/Launch", 2.0 };
+  db.insert_provider(external_provider);
+
   {
     ShutdownActionServer launch_server;
     node->declare_parameter("launch_action_name", "/shutdown_order_launch");
+    assert(api.use_capability(node, "test_capabilities/OrderedNav", external_provider.header.name, "external-first"));
+    assert(api.use_capability(node, "test_capabilities/OrderedNav", external_provider.header.name, "external-second"));
+    api.free_capability("test_capabilities/OrderedNav", "external-first");
+    assert(api.get_running_capabilities().size() == 1);
+    api.free_capability("test_capabilities/OrderedNav", "external-second");
+    assert(api.get_running_capabilities().empty());
+    assert(launch_server.get_starts().empty());
+    assert(launch_server.get_cancellations().empty());
+
     assert(api.use_capability(node, "test_capabilities/OrderedNav", "test_capabilities/OrderedNav", "first"));
     auto released = std::async(std::launch::async, [&api]() {
       api.free_capability("test_capabilities/OrderedNav", "first");

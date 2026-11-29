@@ -98,7 +98,7 @@ public:
   virtual models::runnable_model_t get_runnable_spec(const std::string& provider_name) = 0;
 
   // get all runnable capabilities
-  virtual std::vector<models::runnable_model_t> get_runnable_specs() = 0;
+  virtual std::vector<models::runnable_model_t> get_runnable_specs(bool include_generic = false) = 0;
 
   // exists in db templated by model type
   template <typename T>

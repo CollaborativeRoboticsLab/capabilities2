@@ -55,3 +55,19 @@ This arrangement keeps responsibilities separate:
 - the launch proxy remains responsible for launch execution, process tracking, feedback, and cancellation
 
 That makes launch-backed capabilities behave like other capability runners while still using ROS 2 launch through a single persistent launch runtime.
+
+## Externally managed stacks
+
+For a stack started by another process, define a separate provider with
+`runner: capabilities2_runner::ExternalLaunchRunner` and explicitly bind the
+dependent capability to that provider. Configure at least one check under
+`definition.launch_readiness` using endpoints specific to the intended stack.
+Do not give that provider dependencies that start the same stack.
+
+The external runner checks readiness at acquisition without contacting the
+launch proxy. On final release it removes its own readiness clients and emits
+`STOPPED`; it does not stop the stack. It does not continuously monitor
+readiness after startup. Launch-file providers remain managed and cancel the
+proxy goal they own on release. Select one ownership mode per stack; the
+external runner does not detect or prevent a separate managed provider from
+starting a conflicting stack.

@@ -1,4 +1,6 @@
 
+# Also include generic interface/provider pairs hidden by semantic discovery.
+bool include_generic
 ---
 string[] index_of_specs
 RunnableSpec[] runnable_specs

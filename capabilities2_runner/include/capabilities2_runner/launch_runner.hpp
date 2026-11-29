@@ -98,7 +98,6 @@ public:
       throw runner_exception("lifecycle readiness timeout must be positive and finite");
     }
 
-    const std::string action_name = resolve_launch_action_name();
     ensure_client_node();
     bool goal_response_pending = false;
     try
@@ -115,6 +114,20 @@ public:
             resolve_readiness_name(readiness.topic.name), readiness.topic.type, rclcpp::SensorDataQoS(),
             [topic_received](std::shared_ptr<rclcpp::SerializedMessage>) { topic_received->store(true); });
       }
+      if (!manages_launch())
+      {
+        if (readiness.lifecycle_nodes.empty() && readiness.action.name.empty() && readiness.service.name.empty() &&
+            readiness.topic.name.empty())
+        {
+          throw runner_exception("external launch runner requires at least one readiness check");
+        }
+        wait_for_lifecycle_nodes();
+        wait_for_endpoints(topic_received);
+        emit_started(bond_id, "", param_on_started());
+        return;
+      }
+
+      const auto action_name = resolve_launch_action_name();
       action_client_ = rclcpp_action::create_client<LaunchAction>(client_node_, action_name);
 
       RCLCPP_INFO(node_->get_logger(), "waiting for launch action: %s", action_name.c_str());
@@ -221,6 +234,13 @@ public:
     if (!node_)
       throw runner_exception("cannot stop runner that was not started");
 
+    if (!manages_launch())
+    {
+      cleanup_client_node();
+      emit_stopped_once(bond_id, instance_id);
+      return;
+    }
+
     if (!action_client_)
       throw runner_exception("cannot stop launch runner that was not started");
 
@@ -305,6 +325,11 @@ public:
   }
 
 protected:
+  virtual bool manages_launch() const
+  {
+    return true;
+  }
+
   void validate_endpoint(const readiness_endpoint& endpoint, const std::string& kind) const
   {
     if (endpoint.name.empty() && endpoint.type.empty())
@@ -638,11 +663,18 @@ protected:
     client_node_ = std::make_shared<rclcpp::Node>(make_client_node_name(), options);
     client_executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
     client_executor_->add_node(client_node_);
-    client_executor_thread_ = std::thread([this]() { client_executor_->spin(); });
+    client_stop_requested_ = false;
+    client_executor_thread_ = std::thread([this]() {
+      while (!client_stop_requested_ && rclcpp::ok(client_node_->get_node_base_interface()->get_context()))
+      {
+        client_executor_->spin_once(std::chrono::milliseconds(100));
+      }
+    });
   }
 
   void cleanup_client_node()
   {
+    client_stop_requested_ = true;
     if (client_executor_)
     {
       client_executor_->cancel();
@@ -691,6 +723,7 @@ protected:
   rclcpp::Node::SharedPtr client_node_;
   rclcpp::executors::SingleThreadedExecutor::SharedPtr client_executor_;
   std::thread client_executor_thread_;
+  std::atomic<bool> client_stop_requested_{ false };
   typename rclcpp_action::Client<LaunchAction>::SendGoalOptions send_goal_options_;
   typename GoalHandleLaunch::SharedPtr goal_handle_;
   std::shared_future<typename GoalHandleLaunch::SharedPtr> goal_handle_future_;
@@ -707,6 +740,15 @@ protected:
   bool failed_event_emitted_{ false };
   bool launch_finished_{ false };
   rclcpp_action::ResultCode result_code_{ rclcpp_action::ResultCode::UNKNOWN };
+};
+
+class ExternalLaunchRunner : public LaunchRunner
+{
+protected:
+  bool manages_launch() const override
+  {
+    return false;
+  }
 };
 
 }  // namespace capabilities2_runner

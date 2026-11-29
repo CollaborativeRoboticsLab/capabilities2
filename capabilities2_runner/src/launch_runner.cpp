@@ -4,3 +4,4 @@
 
 // register runner plugins
 PLUGINLIB_EXPORT_CLASS(capabilities2_runner::LaunchRunner, capabilities2_runner::RunnerBase)
+PLUGINLIB_EXPORT_CLASS(capabilities2_runner::ExternalLaunchRunner, capabilities2_runner::RunnerBase)

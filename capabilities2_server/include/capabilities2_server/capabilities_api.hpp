@@ -814,12 +814,12 @@ public:
     return running_capabilities;
   }
 
-  std::map<std::string, capabilities2_msgs::msg::RunnableSpec> get_runnable_specs()
+  std::map<std::string, capabilities2_msgs::msg::RunnableSpec> get_runnable_specs(bool include_generic = false)
   {
     // create message container
     std::map<std::string, capabilities2_msgs::msg::RunnableSpec> runnable_specs;
 
-    auto specs = cap_db_->get_runnable_specs();
+    auto specs = cap_db_->get_runnable_specs(include_generic);
 
     // for each cap get the running model from db
     for (const auto& spec : specs)

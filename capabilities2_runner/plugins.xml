@@ -10,6 +10,9 @@
             A plugin that provides capabilities2 launch based runner
         </description>
     </class>
+    <class type="capabilities2_runner::ExternalLaunchRunner" base_class_type="capabilities2_runner::RunnerBase">
+        <description>Waits for an externally managed stack without starting or stopping it.</description>
+    </class>
     <class type="capabilities2_runner::DummyRunner" base_class_type="capabilities2_runner::RunnerBase">
         <description>
             A plugin that provides a  dummy-runner to test capabilities2
