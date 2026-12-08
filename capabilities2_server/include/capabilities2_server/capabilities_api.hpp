@@ -101,6 +101,14 @@ public:
   bool start_capability(rclcpp::Node::SharedPtr node, const std::string& capability, const std::string& provider)
   {
     std::lock_guard<std::recursive_mutex> lock(lifecycle_mutex_);
+    std::set<std::string> starting;
+    return start_capability(node, capability, provider, starting);
+  }
+
+private:
+  bool start_capability(rclcpp::Node::SharedPtr node, const std::string& capability, const std::string& provider,
+                        std::set<std::string>& starting)
+  {
     if (failed_stops_.count(capability))
     {
       RCLCPP_ERROR(logging_->get_logger(), "capability %s has an unconfirmed shutdown", capability.c_str());
@@ -127,6 +135,18 @@ public:
       return false;
     }
 
+    if (!starting.insert(capability).second)
+    {
+      RCLCPP_ERROR(logging_->get_logger(), "cyclic dependency involving capability %s", capability.c_str());
+      return false;
+    }
+    struct StartingGuard
+    {
+      std::set<std::string>& starting;
+      const std::string& capability;
+      ~StartingGuard() { starting.erase(capability); }
+    } starting_guard{ starting, capability };
+
     // return value
     bool value = true;
 
@@ -147,7 +167,7 @@ public:
         bound_dependencies.emplace_back(run.interface, bind_dependency(run.interface));
 
         // add the runner to the cache
-        value = value and start_capability(node, run.interface, run.provider);
+        value = value and start_capability(node, run.interface, run.provider, starting);
         if (!value)
         {
           release_dependencies(bound_dependencies);
@@ -186,6 +206,7 @@ public:
     }
   }
 
+public:
   /**
    * @brief Stop a capability. Internal function only. Do not used this function externally.
    *
@@ -240,6 +261,10 @@ public:
   void free_capability(const std::string& capability, const std::string& bond_id)
   {
     std::lock_guard<std::recursive_mutex> lock(lifecycle_mutex_);
+    if (!bond_cache_.exists(capability, bond_id))
+    {
+      return;
+    }
     auto connections = connection_ids_.find(bond_id);
     if (connections != connection_ids_.end())
     {
@@ -902,7 +927,8 @@ private:
     for (auto dependency = dependencies.rbegin(); dependency != dependencies.rend(); ++dependency)
     {
       bond_cache_.remove_bond(dependency->first, dependency->second);
-      if (!bond_cache_.exists(dependency->first) && runner_cache_.running(dependency->first))
+      if (!bond_cache_.exists(dependency->first) && !failed_stops_.count(dependency->first) &&
+          runner_cache_.running(dependency->first))
       {
         stop_capability(dependency->first);
       }

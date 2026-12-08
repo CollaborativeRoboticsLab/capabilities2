@@ -65,7 +65,10 @@ public:
         },
         [this](const std::shared_ptr<GoalHandle> goal) {
           if (reject_cancel.load())
+          {
+            ++rejected_cancellations;
             return rclcpp_action::CancelResponse::REJECT;
+          }
           const std::string provider = goal->get_goal()->reference_name;
           std::lock_guard<std::mutex> lock(mutex);
           cancellations.push_back(provider);
@@ -122,6 +125,7 @@ public:
   std::atomic<bool> allow_nav{ false };
   std::atomic<bool> allow_slam{ false };
   std::atomic<bool> reject_cancel{ false };
+  std::atomic<int> rejected_cancellations{ 0 };
 };
 
 bool wait_for_count(ShutdownActionServer& server, size_t count)
@@ -632,6 +636,28 @@ depends_on:
   db.insert_interface(load_interface(dependent_interface_yaml, "test_capabilities"));
   db.insert_provider(load_provider(dependent_provider_yaml, "test_capabilities"));
 
+  const std::string cyclic_interface_yaml = R"(
+name: Cyclic
+spec_version: 1.2
+spec_type: interface
+description: Capability with a cyclic dependency.
+)";
+  const std::string cyclic_provider_yaml = R"(
+name: Cyclic
+spec_version: 1.2
+spec_type: provider
+description: Provider with a cyclic dependency.
+implements: test_capabilities/Cyclic
+runner: capabilities2_runner::DummyRunner
+depends_on:
+  nav2_capabilities/Nav2LaunchRunner:
+    provider: nav2_capabilities/Nav2LaunchRunner
+  test_capabilities/Cyclic:
+    provider: test_capabilities/Cyclic
+)";
+  db.insert_interface(load_interface(cyclic_interface_yaml, "test_capabilities"));
+  db.insert_provider(load_provider(cyclic_provider_yaml, "test_capabilities"));
+
   const auto nav2_launch_run_config = db.get_run_config("nav2_capabilities/Nav2LaunchRunner");
   const auto nav2_launch_runner_opts = nav2_launch_run_config.to_runner_opts();
   assert(nav2_launch_runner_opts.launch_parameters.size() == 2);
@@ -703,6 +729,8 @@ depends_on:
   assert(api.get_running_capabilities().size() == 3);
   assert(!api.use_capability(node, "test_capabilities/Dependent", "test_capabilities/Dependent", "bond-failure"));
   assert(api.get_running_capabilities().size() == 3);
+  assert(!api.use_capability(node, "test_capabilities/Cyclic", "test_capabilities/Cyclic", "bond-cycle"));
+  assert(api.get_running_capabilities().size() == 3);
   api.on_bond_broken("bond-first");
   assert(api.get_running_capabilities().size() == 2);
   api.on_bond_broken("bond-first");
@@ -715,6 +743,8 @@ depends_on:
     const bool dependent_started =
         api.use_capability(node, "test_capabilities/Dependent", "test_capabilities/Dependent", "bond-failure");
     assert(!dependent_started);
+    assert(api.get_running_capabilities().empty());
+    assert(!api.use_capability(node, "test_capabilities/Cyclic", "test_capabilities/Cyclic", "bond-cycle"));
     assert(api.get_running_capabilities().empty());
   }
 
@@ -778,6 +808,26 @@ definition:
   db.insert_interface(load_interface(failing_nav_interface, "test_capabilities"));
   db.insert_provider(load_provider(failing_nav_provider, "test_capabilities"));
 
+  const std::string failing_parent_interface = R"(
+name: FailingParent
+spec_version: 1.2
+spec_type: interface
+description: Parent of an unconfirmed launch.
+)";
+  const std::string failing_parent_provider = R"(
+name: FailingParent
+spec_type: provider
+spec_version: 1.2
+description: Parent of an unconfirmed launch.
+implements: test_capabilities/FailingParent
+runner: capabilities2_runner::DummyRunner
+depends_on:
+  test_capabilities/OrderedFailingNav:
+    provider: test_capabilities/OrderedFailingNav
+)";
+  db.insert_interface(load_interface(failing_parent_interface, "test_capabilities"));
+  db.insert_provider(load_provider(failing_parent_provider, "test_capabilities"));
+
   auto external_provider = load_provider(ordered_nav_provider, "test_capabilities");
   external_provider.header.name = "test_capabilities/ExternalNav";
   external_provider.runner = "capabilities2_runner::ExternalLaunchRunner";
@@ -829,6 +879,21 @@ definition:
     assert(api.get_running_capabilities().size() == 2);
     assert(!api.use_capability(node, "test_capabilities/OrderedFailingNav",
                                "test_capabilities/OrderedFailingNav", "retry"));
+    launch_server.reject_cancel = false;
+    api.stop_capability("test_capabilities/OrderedFailingNav");
+    assert(api.get_running_capabilities().empty());
+
+    launch_server.reject_cancel = true;
+    const auto rejected_before = launch_server.rejected_cancellations.load();
+    assert(!api.use_capability(node, "test_capabilities/FailingParent",
+                               "test_capabilities/FailingParent", "nested-failure"));
+    assert(launch_server.rejected_cancellations.load() == rejected_before + 1);
+    assert(api.get_running_capabilities().size() == 2);
+    api.free_capability("test_capabilities/OrderedFailingNav", "unrelated-bond");
+    assert(launch_server.rejected_cancellations.load() == rejected_before + 1);
+    assert(api.get_running_capabilities().size() == 2);
+    assert(!api.use_capability(node, "test_capabilities/OrderedFailingNav",
+                               "test_capabilities/OrderedFailingNav", "nested-retry"));
     launch_server.reject_cancel = false;
     api.stop_capability("test_capabilities/OrderedFailingNav");
     assert(api.get_running_capabilities().empty());
