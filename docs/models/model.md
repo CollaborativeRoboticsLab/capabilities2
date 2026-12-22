@@ -29,7 +29,7 @@ erDiagram
     bigint id PK, FK "to CAPABILITY_CONTRACT.id, NOT NULL"
     string name UK "NOT NULL"
     string description "NULLABLE"
-    bigint redefines FK "to INTERFACE.id, NOT NULL"
+    bigint redefines FK "to CAPABILITY_CONTRACT.id, NOT NULL"
     string global_namespace "NULLABLE"
   }
 
@@ -153,7 +153,7 @@ erDiagram
 
   %% Interface extension and decomposition
   INTERFACE ||--o{ INTERFACE_RESOURCE : has
-  INTERFACE ||--o{ SEMANTIC_INTERFACE : redefined_by
+  CAPABILITY_CONTRACT ||--o{ SEMANTIC_INTERFACE : redefined_by
 
   %% Remapping ownership
   PROVIDER ||--o{ PROVIDER_REMAPPING : remaps

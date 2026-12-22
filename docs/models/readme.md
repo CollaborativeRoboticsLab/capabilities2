@@ -61,7 +61,7 @@ The models can have relationships with each other. The available relationships a
 |--------------|-------------|
 | `implements` | A provider implements an interface |
 | `depends_on` | A provider depends on another provider |
-| `redefines` | A semantic interface redefines an interface |
+| `redefines` | A semantic interface redefines a generic or semantic interface |
 
 ### V2 new relationships (TODO)
 
