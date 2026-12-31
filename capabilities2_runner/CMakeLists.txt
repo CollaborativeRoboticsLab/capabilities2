@@ -92,6 +92,19 @@ if(BUILD_TESTING)
       capabilities2_events
     )
   endif()
+
+  ament_add_gtest(service_runner_test
+    test/test_service_runner.cpp
+  )
+  if(TARGET service_runner_test)
+    target_include_directories(service_runner_test PUBLIC include)
+    target_link_libraries(service_runner_test ${PROJECT_NAME})
+    ament_target_dependencies(service_runner_test
+      rclcpp
+      capabilities2_msgs
+      capabilities2_events
+    )
+  endif()
 endif()
 
 ament_export_include_directories(include)

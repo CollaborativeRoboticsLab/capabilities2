@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <future>
 
 #include <capabilities2_runner/threadtrigger_runner.hpp>
 
@@ -21,6 +22,11 @@ public:
    */
   ServiceRunner() : ThreadTriggerRunner()
   {
+  }
+
+  ~ServiceRunner()
+  {
+    stop_execution();
   }
 
   /**
@@ -84,6 +90,8 @@ public:
     if (!service_client_)
       throw runner_exception("cannot stop runner action that was not started");
 
+    stop_execution();
+
     // emit stopped event
     emit_stopped(bond_id, instance_id, param_on_stopped());
 
@@ -101,6 +109,8 @@ protected:
    */
   virtual void execution(capabilities2_events::EventParameters parameters, const std::string& thread_id) override
   {
+    if (execution_should_stop_.load())
+      return;
     // split thread_id to get bond_id and instance_id (format: "bond_id/instance_id")
     std::string bond_id = ThreadTriggerRunner::bond_from_thread_id(thread_id);
     std::string instance_id = ThreadTriggerRunner::instance_from_thread_id(thread_id);
@@ -110,44 +120,41 @@ protected:
 
     RCLCPP_INFO(node_->get_logger(), "request generated for event :%s", instance_id.c_str());
 
-    std::mutex block_mutex;
-    std::unique_lock<std::mutex> lock(block_mutex);
-    std::condition_variable cv;
-    bool completed = false;
+    std::unique_lock<std::mutex> execution_lock(mutex_);
+    if (execution_should_stop_.load())
+      return;
+    auto result_future = service_client_->async_send_request(request_msg);
+    execution_lock.unlock();
+    while (result_future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+    {
+      if (execution_should_stop_.load())
+      {
+        service_client_->remove_pending_request(result_future);
+        RCLCPP_WARN(node_->get_logger(), "Stopped waiting for service response; the request may still be processed.");
+        return;
+      }
+    }
+    if (execution_should_stop_.load())
+      return;
 
-    auto result_future =
-        service_client_->async_send_request(request_msg, [this, &instance_id, &completed, &bond_id,
-                                                          &cv](typename rclcpp::Client<ServiceT>::SharedFuture future) {
-          if (!future.valid())
-          {
-            RCLCPP_ERROR(node_->get_logger(), "get result call failed");
-
-            // emit failed event
-            emit_failed(bond_id, instance_id, param_on_failure());
-          }
-          else
-          {
-            RCLCPP_INFO(node_->get_logger(), "get result call succeeded for event :%s", instance_id.c_str());
-
-            response_ = future.get();
-            process_response(response_);
-
-            if (response_is_success())
-            {
-              emit_succeeded(bond_id, instance_id, param_on_success());
-            }
-            else
-            {
-              emit_failed(bond_id, instance_id, param_on_failure());
-            }
-          }
-
-          completed = true;
-          cv.notify_all();
-        });
-
-    // Conditional wait
-    cv.wait(lock, [&completed] { return completed; });
+    try
+    {
+      std::lock_guard<std::mutex> lock(response_mutex_);
+      if (execution_should_stop_.load())
+        return;
+      response_ = result_future.get();
+      RCLCPP_INFO(node_->get_logger(), "get result call succeeded for event :%s", instance_id.c_str());
+      process_response(response_);
+      if (response_is_success())
+        emit_succeeded(bond_id, instance_id, param_on_success());
+      else
+        emit_failed(bond_id, instance_id, param_on_failure());
+    }
+    catch (const std::exception& error)
+    {
+      RCLCPP_ERROR(node_->get_logger(), "get result call failed: %s", error.what());
+      emit_failed(bond_id, instance_id, param_on_failure());
+    }
     RCLCPP_INFO(node_->get_logger(), "Service request complete. Thread closing.");
   }
 
@@ -194,5 +201,6 @@ protected:
 
   typename rclcpp::Client<ServiceT>::SharedPtr service_client_;
   typename ServiceT::Response::SharedPtr response_;
+  std::mutex response_mutex_;
 };
 }  // namespace capabilities2_runner
