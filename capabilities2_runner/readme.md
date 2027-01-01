@@ -14,6 +14,13 @@ The `capabilities2_runner` package provides runner patterns that can be used to 
 | `capabilities2_runner::TopicRunner` | The Base runner class for capabilities that are implemented as ROS Topics. |
 | `capabilities2_runner::NoTriggerRunner` | A base runner class that disables trigger functionality. Useful for runners that begin work immediately from `start`. |
 
+`ServiceRunner::stop` stops waiting for pending service responses and waits for
+its execution threads to finish before emitting the stopped event. A discarded
+response produces no success or failure event. Stopping the local wait does not
+cancel a request already sent to the service; it may still be processed remotely.
+Runner-specific request generation or response processing already in progress
+must also finish before stop returns.
+
 ## Standard Runners
 
 The `capabilities2_runner` package provides some standard runners.
