@@ -47,7 +47,7 @@ struct Parameter
 {
   std::string key;
   std::vector<std::string> value;
-  OptionType type;
+  OptionType type{ OptionType::UNCONVERTED };
 
   Parameter() = default;
 
@@ -60,6 +60,10 @@ struct Parameter
 
   std::any get_value()
   {
+    if ((type == OptionType::BOOL || type == OptionType::DOUBLE || type == OptionType::INT ||
+         type == OptionType::STRING) &&
+        value.empty())
+      throw options_exception("Scalar option has no value");
     switch (type)
     {
       case OptionType::BOOL:
@@ -90,6 +94,8 @@ struct Parameter
       }
       case OptionType::VECTOR_STRING:
         return value;
+      default:
+        throw options_exception("Unsupported OptionType");
     }
   }
 
@@ -222,8 +228,7 @@ struct EventParameters
           }
         }
       }
-    else
-      return default_value;
+    return default_value;
   }
 
   /**
